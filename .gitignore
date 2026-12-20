@@ -1,0 +1,20 @@
+# Python / Virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Local Data Lake, DBs & MLflow runs
+data/
+output/
+mlruns/
+mlflow.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Secrets, Build & OS Artifacts
+.env
+*.zip
+.DS_Store
