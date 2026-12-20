@@ -52,22 +52,23 @@ def test_build_satellites_and_propagate_ephemeris_valid_fixture() -> None:
     eph = propagate_ephemeris(
         sats,
         start_utc=FIXED_START,
-        horizon_minutes=30,
-        step_seconds=60,
+        horizon_hours=0.5,
+        step_minutes=1.0,
     )
 
     n_sats = len(sats)
-    n_steps = len(eph["timestamps"])
+    n_steps = len(eph["timestamps_utc"])
     assert n_steps == 31
-    assert eph["positions"].shape == (n_sats, n_steps, 3)
-    assert eph["velocities"].shape == (n_sats, n_steps, 3)
-    assert eph["errors"].shape == (n_sats, n_steps)
+    assert eph["positions_km"].shape == (n_steps, n_sats, 3)
+    assert eph["velocities_km_s"].shape == (n_steps, n_sats, 3)
+    assert len(eph["norad_ids"]) == n_sats
+    assert len(eph["names"]) == n_sats
+    assert len(eph["propagation_errors"]) == 0 or np.all(np.asarray(eph["propagation_errors"]) == 0)
 
-    assert np.all(np.isfinite(eph["positions"]))
-    assert np.all(np.isfinite(eph["velocities"]))
-    assert np.all(eph["errors"] == 0)
+    assert np.all(np.isfinite(eph["positions_km"]))
+    assert np.all(np.isfinite(eph["velocities_km_s"]))
 
-    radii_km = np.linalg.norm(eph["positions"], axis=-1)
+    radii_km = np.linalg.norm(eph["positions_km"], axis=-1)
     assert np.all(radii_km >= 6500.0)
     assert np.all(radii_km <= 7500.0)
 
@@ -80,8 +81,8 @@ def test_screen_conjunctions_colocated_synthetic_known_answer() -> None:
     eph = propagate_ephemeris(
         sats,
         start_utc=FIXED_START,
-        horizon_minutes=10,
-        step_seconds=60,
+        horizon_hours=10.0 / 60.0,
+        step_minutes=1.0,
     )
 
     events = screen_conjunctions(eph, alert_km=5.0, watch_km=25.0)
@@ -99,28 +100,21 @@ def test_screen_conjunctions_severity_classification_boundaries() -> None:
     #   sat1 at (6803, 0, 0) km  -> 3.0 km separation  -> ALERT  (<= 5.0 km)
     #   sat2 at (6815, 0, 0) km  -> 15.0 km separation -> WATCH  (5.0 < d <= 25.0 km)
     #   sat3 at (6840, 0, 0) km  -> 40.0 km separation -> excluded (> 25.0 km)
-    timestamps = [FIXED_START]
-    positions = np.array([
-        [[6800.0, 0.0, 0.0]],
-        [[6803.0, 0.0, 0.0]],
-        [[6815.0, 0.0, 0.0]],
-        [[6840.0, 0.0, 0.0]],
-    ])
-    velocities = np.zeros_like(positions)
-    errors = np.zeros((4, 1), dtype=int)
-    meta = [
-        {"NORAD_CAT_ID": 92000, "OBJECT_NAME": "BASE"},
-        {"NORAD_CAT_ID": 92001, "OBJECT_NAME": "ALERT-OBJ"},
-        {"NORAD_CAT_ID": 92002, "OBJECT_NAME": "WATCH-OBJ"},
-        {"NORAD_CAT_ID": 92003, "OBJECT_NAME": "FAR-OBJ"},
-    ]
+    positions_km = np.array([[
+        [6800.0, 0.0, 0.0],
+        [6803.0, 0.0, 0.0],
+        [6815.0, 0.0, 0.0],
+        [6840.0, 0.0, 0.0],
+    ]])
+    velocities_km_s = np.zeros_like(positions_km)
 
     eph = {
-        "satellites": meta,
-        "timestamps": timestamps,
-        "positions": positions,
-        "velocities": velocities,
-        "errors": errors,
+        "timestamps_utc": [FIXED_START],
+        "positions_km": positions_km,
+        "velocities_km_s": velocities_km_s,
+        "norad_ids": [92000, 92001, 92002, 92003],
+        "names": ["BASE", "ALERT-OBJ", "WATCH-OBJ", "FAR-OBJ"],
+        "propagation_errors": [],
     }
 
     events = screen_conjunctions(eph, alert_km=5.0, watch_km=25.0)
