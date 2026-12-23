@@ -30,9 +30,9 @@ This test plan defines the verification and validation strategy for the `orbital
 | `REQ-PROP-02` | Propagate ECI state vectors accurately against known-answer cases. | Propagated position vectors match reference `sgp4` outputs within floating-point tolerance (`<= 1e-6 km` for identical epoch/elements) and return finite `r`, `v` vectors in kilometers and km/s. | Synthetic known-answer test | `tests/test_propagate.py` |
 | `REQ-PROP-03` | Compute pairwise miss distance and TCA accurately for synthetic conjunctions. | A synthetic close-approach pair with known minimum separation is detected with miss distance error `<= 0.1 km` and TCA within one propagation step; well-separated pairs produce zero false alerts. | Synthetic known-answer test | `tests/test_propagate.py` |
 | `REQ-PROP-04` | Isolate propagation errors on individual bad satellites without aborting the batch. | A satellite returning a non-zero SGP4 error code is logged/skipped while remaining valid satellites still produce propagated states and screening results. | Unit test | `tests/test_propagate.py` |
-| `REQ-RPT-01` | Generate `gold/` conjunction summary reports with deterministic schema. | Screening output written to `gold/` contains required fields (primary/secondary `NORAD_CAT_ID`, object names, `tca_utc`, `miss_distance_km`, severity classification) and valid JSON/CSV structure. | Unit test | `tests/test_propagate.py` |
-| `REQ-RPT-02` | Classify conjunction severity consistently against configured distance thresholds. | Miss distances below critical/warning thresholds map deterministically to their expected alert tiers; boundary values behave per specification. | Unit test | `tests/test_propagate.py` |
-| `REQ-RPT-03` | Emit traceable DQ and run summary metrics (ingested, quarantined, deduplicated, screened, alerts). | Run metadata accurately counts valid vs. quarantined records from the fixture inputs and records zero unhandled exceptions during offline execution. | Fixture-based offline DQ test | `tests/test_ingest.py` |
+| `REQ-RPT-01` | Export `gold/` conjunction artifacts (JSON, text alert summary, CSV, and SQLite `pipeline_runs`/`conjunctions`) with deterministic schema and run-ID idempotency. | `export_gold_artifacts` and `format_alert_summary` write valid JSON, text summary, CSV (header-only when empty), and SQLite rows with `min_miss_distance_km` accuracy and no duplicates on repeated `run_id`. | Unit test | `tests/test_report.py` |
+| `REQ-RPT-02` | Generate headless Matplotlib KPI summary PNG charts for populated and empty screening results. | `generate_kpi_chart` produces a valid PNG (`\x89PNG` magic header, size `> 1000` bytes) for both populated and empty event lists without requiring a display backend. | Unit test | `tests/test_report.py` |
+| `REQ-RPT-03` | Persist pipeline parameters, numeric metrics (skipping `None`), and artifact files to local MLflow tracking storage. | `log_mlflow_run` writes params, non-null metrics, and artifact files under `tracking_dir` and returns a non-empty MLflow run ID offline. | Unit test | `tests/test_report.py` |
 
 ---
 
@@ -41,7 +41,7 @@ This test plan defines the verification and validation strategy for the `orbital
 A pull request is eligible to merge into `main` only when **all** of the following pass:
 
 ### Pass Criteria
-1. **Test Execution**: `pytest` exits with status `0` — **100% pass rate** across `tests/test_ingest.py` and `tests/test_propagate.py`, with no unexplained skips or `xfail` markers.
+1. **Test Execution**: `pytest` exits with status `0` — **100% pass rate** across `tests/test_ingest.py`, `tests/test_propagate.py`, and `tests/test_report.py`, with no unexplained skips or `xfail` markers.
 2. **Offline Determinism**: The entire PR test suite runs without network access using `tests/fixtures/valid_omm_sample.json` and `tests/fixtures/malformed_omm_sample.json`.
 3. **Requirements Coverage**: Every requirement ID (`REQ-ING-01`..`REQ-ING-05`, `REQ-PROP-01`..`REQ-PROP-04`, `REQ-RPT-01`..`REQ-RPT-03`) is covered by at least one passing test.
 4. **DQ Quarantine Integrity**: All intentionally defective records in `malformed_omm_sample.json` (`90001`–`90004`) are quarantined or safely handled as specified, and duplicate `90005` resolves strictly to the latest epoch.
