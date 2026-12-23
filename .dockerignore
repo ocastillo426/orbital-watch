@@ -1,0 +1,9 @@
+.git
+.venv
+__pycache__
+data
+mlruns
+*.db
+.pytest_cache
+.DS_Store
+*.zip
