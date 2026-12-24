@@ -1,0 +1,90 @@
+name: CI - V&V Test Suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run pytest with JUnit XML output
+        run: mkdir -p test-results && python -m pytest -v --junitxml=test-results/junit.xml
+
+      - name: Generate V&V Test Evidence summary
+        if: always()
+        run: |
+          python - <<'EOF'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          junit_path = Path("test-results/junit.xml")
+          output_path = Path("test-results/test_evidence.md")
+          output_path.parent.mkdir(parents=True, exist_ok=True)
+
+          lines = ["## V&V Test Evidence", ""]
+          if not junit_path.exists():
+              lines.append("_JUnit XML report not found (`test-results/junit.xml`)._")
+          else:
+              root = ET.parse(junit_path).getroot()
+              suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite")
+              total = sum(int(s.attrib.get("tests", 0)) for s in suites)
+              failures = sum(int(s.attrib.get("failures", 0)) for s in suites)
+              errors = sum(int(s.attrib.get("errors", 0)) for s in suites)
+              skipped = sum(int(s.attrib.get("skipped", 0)) for s in suites)
+              passed = total - failures - errors - skipped
+
+              lines.extend([
+                  f"**Total:** {total} | **Passed:** {passed} | **Failed:** {failures} | **Errors:** {errors} | **Skipped:** {skipped}",
+                  "",
+                  "| Test Suite | Test Case | Status | Time (s) |",
+                  "| --- | --- | --- | ---: |",
+              ])
+              for suite in suites:
+                  for case in suite.findall("testcase"):
+                      classname = case.attrib.get("classname", "")
+                      name = case.attrib.get("name", "")
+                      elapsed = case.attrib.get("time", "0.000")
+                      if case.find("failure") is not None:
+                          status = "FAIL"
+                      elif case.find("error") is not None:
+                          status = "ERROR"
+                      elif case.find("skipped") is not None:
+                          status = "SKIP"
+                      else:
+                          status = "PASS"
+                      lines.append(f"| `{classname}` | `{name}` | {status} | {elapsed} |")
+
+          content = "\n".join(lines) + "\n"
+          output_path.write_text(content, encoding="utf-8")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as stream:
+                  stream.write(content)
+          EOF
+
+      - name: Upload V&V test evidence artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-vv-evidence
+          path: test-results/
+          retention-days: 14
