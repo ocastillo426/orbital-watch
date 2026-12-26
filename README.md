@@ -1,60 +1,125 @@
 # orbital-watch
 
-Automated satellite conjunction screening and alert pipeline built with **CelesTrak CCSDS OMM JSON**, **SGP4** orbital propagation, a **Medallion (`bronze/` → `silver/` → `gold/`)** data architecture, and serverless **AWS** orchestration.
+[![CI - V&V Test Suite](https://github.com/ocastillo426/orbital-watch/actions/workflows/ci.yml/badge.svg)](https://github.com/ocastillo426/orbital-watch/actions/workflows/ci.yml)
 
-> **Build Status:** Active 4-day sprint (Dec 20–23, 2026) — **Day 1 Complete** (`ingest.py`, `propagate.py`, offline V&V fixtures, and 10 passing `pytest` checks).
+Automated satellite conjunction screening and alert pipeline powered by **CelesTrak CCSDS OMM JSON**, **SGP4** orbital propagation, a **Medallion (`bronze/` → `silver/` → `gold/`)** data architecture, and serverless **AWS** orchestration (`EventBridge` → `Lambda` → `S3` → `SNS`).
 
 ---
 
-## Architecture Overview
+## Architecture
 
 ```text
 CelesTrak GP API (CCSDS OMM JSON)
         │
         ▼
-[Bronze] Raw immutable snapshots (2-hr local TTL cache)
-        │  src/ingest.py — schema, physics bounds, freshness, SGP4 smoke-init
-        ▼
-[Silver] Validated & deduplicated catalog + quarantine dead-letter JSON
-        │  src/propagate.py — SGP4 TEME/ECI propagation + vectorized NumPy screening
-        ▼
-[Gold]   Conjunction alerts, SQLite/CSV analytics, KPI chart, MLflow logs (Day 2)
-        │  src/lambda_handler.py — EventBridge -> Lambda -> S3 -> SNS (Day 3)
-        ▼
-Operational Alerts & Analytics
+┌──────────────────────────────────────────────────────────────────────┐
+│ [Bronze] Raw Immutable Snapshots (2-hr local TTL cache / S3 bronze/) │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                │  src/ingest.py
+                                │  • Schema, physics bounds & 14-day freshness checks
+                                │  • SGP4 smoke-init gate + NORAD_CAT_ID dedup
+                                ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ [Silver] Validated Catalog + Quarantine Dead-Letter JSON (silver/)   │
+└───────────────────────────────┬──────────────────────────────────────┘
+                                │  src/propagate.py
+                                │  • SGP4 TEME/ECI propagation over uniform UTC grid
+                                │  • Vectorized NumPy upper-triangle screening
+                                ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ [Gold] Operational Outputs & Analytics (gold/)                       │
+│  • AWS Serverless: JSON/TXT/CSV to S3 + SNS email alerts (Lambda)    │
+│  • Local / Docker: SQLite DB, Matplotlib KPI chart, MLflow tracking  │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-### Core Screening Math
-Each validated satellite is propagated over a uniform UTC horizon grid using `sgp4`. Pairwise upper-triangle screening computes miss distance and relative speed at every timestep:
-
-$$d_{ij}(t) = \Vert{}\mathbf{r}_i(t) - \mathbf{r}_j(t)\Vert{}_2, \qquad v_{\text{rel},ij}(t) = \Vert{}\mathbf{v}_i(t) - \mathbf{v}_j(t)\Vert{}_2$$
-
-Pairs falling within configurable `WATCH` ($\le 100\text{ km}$) or `ALERT` ($\le 25\text{ km}$) thresholds are ranked by closest approach and reported with their Time of Closest Approach (TCA).
+### Key Engineering Decisions
+* **CCSDS OMM JSON over Legacy TLEs:** Live CelesTrak station catalogs already include 6-digit NORAD catalog numbers (e.g., `100057`, `100882`, `101527`) that exceed legacy 5-digit TLE limits. Ingesting structured OMM JSON directly into `sgp4.omm.initialize()` eliminates fixed-width parsing bugs and supports modern 9-digit IDs.
+* **Quarantine Dead-Letter Pattern:** Invalid records (missing fields, `OBJECT_ID: null` analyst objects, non-elliptical eccentricity $e \ge 1$, or stale epochs $> 14$ days) are never silently dropped or allowed to crash propagation—they are routed to `quarantine_<run_id>.json` with explicit rejection reasons.
+* **Lean Cloud Runtime (`arm64` `.zip`):** `src/report.py` lazy-imports `matplotlib` and `mlflow`, allowing `src/lambda_handler.py` to reuse the exact same core modules inside a ~21 MB Python 3.13 `arm64` Lambda `.zip` (`requests`, `sgp4`, `numpy` only—avoiding ECR container storage costs).
 
 ---
 
-## Quick Start (Local)
+## Core Screening Math
 
+Every validated Silver satellite is propagated to an identical UTC grid over a configurable horizon (default: 24 hours at 5-minute steps) using `sgp4`, producing TEME-frame position vectors $\mathbf{r}_i(t)$ (km) and velocity vectors $\mathbf{v}_i(t)$ (km/s). Upper-triangle pairwise screening ($i < j$) evaluates:
+
+$$d_{ij}(t) = \Vert{}\mathbf{r}_i(t) - \mathbf{r}_j(t)\Vert{}_2, \qquad v_{\text{rel},ij}(t) = \Vert{}\mathbf{v}_i(t) - \mathbf{v}_j(t)\Vert{}_2$$
+
+Pairs whose minimum miss distance falls within the `WATCH` ($\le 100\text{ km}$) or `ALERT` ($\le 25\text{ km}$) threshold are ranked ascending by closest approach and emitted with their Time of Closest Approach (TCA). Errored propagation steps are masked with `NaN` so a single bad state never corrupts unrelated pairs.
+
+---
+
+## Sample Outputs
+
+### Auto-Generated Gold KPI Chart
+![Orbital Watch KPI Summary Chart](docs/assets/sample_kpi_chart.png)
+
+### Sample SNS Email Alert (Sanitized Live Run)
+```text
+Subject: [orbital-watch] stations: 46 ALERT / 0 WATCH
+
+Orbital Watch Alert Summary
+Run ID: 20261224T051620Z_21e472ee67174771adc4f454e6547f84
+Group: stations
+Horizon: 24.0 hours
+Thresholds: ALERT <= 25.0 km; WATCH <= 100.0 km
+ALERT count: 46
+WATCH count: 0
+
+Top conjunction events (closest first):
+1. ISS (ZARYA) (NORAD 25544) / POISK (NORAD 36086)
+   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
+2. ISS (ZARYA) (NORAD 25544) / ISS (NAUKA) (NORAD 49044)
+   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
+3. ISS (ZARYA) (NORAD 25544) / PROGRESS-MS 34 (NORAD 68837)
+   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
+```
+
+> **Operational Observation:** In the `stations` group, docked vehicles and modules (ISS stack and Tiangong/CSS stack) share identical published orbital elements (`0.000 km` separation, `0.000 km/s` relative speed). Query 3 in [`sql/analytics.sql`](sql/analytics.sql) isolates dynamic non-docked encounters (`rel_speed_km_s > 0.001`) from mated stacks.
+
+---
+
+## Quick Start
+
+### 1. Local Python Pipeline
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 1. Fetch & validate CelesTrak station orbits (Bronze -> Silver)
-python -m src.ingest --group stations
+# End-to-end Bronze -> Silver -> Gold + KPI chart + MLflow run
+python -m src.report --group stations
 
-# 2. Propagate 24-hour ephemerides & screen for conjunctions
-python -m src.propagate --horizon-hours 24 --step-minutes 5
+# Run analytical SQL queries over the Gold SQLite database
+sqlite3 -header -column data/gold/orbital_watch.db < sql/analytics.sql
 
-# 3. Run offline V&V test suite
+# Run full offline V&V test suite (20 tests, zero network/AWS calls)
 python -m pytest -v
 ```
 
+### 2. Docker Execution
+```bash
+docker build -t orbital-watch:local .
+docker run --rm -v "$(pwd)/data:/app/data" orbital-watch:local --group stations --no-mlflow
+```
+
+### 3. AWS Serverless Packaging & Deployment
+Build the Linux Python 3.13 `arm64` Lambda package (zero Docker/ECR registry required):
+```bash
+./scripts/build_lambda_zip.sh arm64
+```
+Production deployment uses least-privilege IAM roles (`s3:PutObject` scoped to a single bucket with 30-day lifecycle expiration, `sns:Publish` scoped to one topic), **7-day CloudWatch Log retention**, and an **EventBridge Scheduler** daily trigger (`cron(0 14 * * ? *)`, `America/Denver`). For container-orchestrated environments, [`k8s/cronjob.yaml`](k8s/cronjob.yaml) provides an equivalent Kubernetes `batch/v1` `CronJob`.
+
 ---
 
-## Development Roadmap
+## Documentation & Verification Artifacts
 
-- [x] **Day 1 — Core Ingestion & Propagation:** Repo scaffold, CelesTrak OMM Bronze→Silver pipeline with quarantine & deduplication (`src/ingest.py`), SGP4 + NumPy conjunction screening (`src/propagate.py`), offline fixtures, `docs/TEST_PLAN.md`, and `pytest` suites (10/10 passing).
-- [ ] **Day 2 — Gold Layer & Containerization:** Alert formatting, Gold CSV/SQLite export, Matplotlib KPI chart, local `mlflow` run tracking (`src/report.py`), and `Dockerfile`.
-- [ ] **Day 3 — AWS Deployment & CI:** Thin `src/lambda_handler.py` `.zip` package (`EventBridge` → `Lambda` → `S3` → `SNS`) and GitHub Actions CI with automated test evidence artifacts.
-- [ ] **Day 4 — Analytics, Ops & Polish:** `sql/analytics.sql`, `docs/DATA_MAPPING.md`, `docs/RUNBOOK.md`, `k8s/cronjob.yaml`, and sample charts/alerts in `README.md`.
+| Artifact | Purpose |
+| :--- | :--- |
+| [`docs/TEST_PLAN.md`](docs/TEST_PLAN.md) | Requirements traceability matrix (`REQ-ING`, `REQ-PROP`, `REQ-RPT`), test strategy, and merge exit criteria |
+| [`docs/DATA_MAPPING.md`](docs/DATA_MAPPING.md) | Source-to-target schema, physics bounds, and Medallion lineage (`CelesTrak OMM` → `Bronze` → `Silver` → `Gold`) |
+| [`docs/RUNBOOK.md`](docs/RUNBOOK.md) | Operational troubleshooting SOPs for rate limits, stale epochs, Docker, and AWS Lambda/SNS/EventBridge |
+| [`sql/analytics.sql`](sql/analytics.sql) | Reusable SQLite KPI, non-docked encounter, repeat-pair, and DQ trend queries |
+| [`k8s/cronjob.yaml`](k8s/cronjob.yaml) | Kubernetes `CronJob` manifest mirroring the scheduled cloud screening workload |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Runs `pytest` on every push/PR and publishes JUnit + Markdown V&V test evidence artifacts |
