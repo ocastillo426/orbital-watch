@@ -39,6 +39,11 @@ def execute_lambda_run(
         if "notify_always" in event
         else os.getenv("NOTIFY_ALWAYS", "false").lower() == "true"
     )
+    suppress_docked_alerts = (
+        _parse_bool(event.get("suppress_docked_alerts"))
+        if "suppress_docked_alerts" in event
+        else os.getenv("SUPPRESS_DOCKED_ALERTS", "false").lower() == "true"
+    )
     force_refresh = _parse_bool(event.get("force_refresh", False))
     work_dir = Path(data_dir) if data_dir is not None else Path("/tmp/orbital-watch-data")
 
@@ -80,13 +85,15 @@ def execute_lambda_run(
 
     sns_published = False
     sns_message_id = None
-    if sns_topic_arn and (gold["alert_count"] > 0 or notify_always):
+    trigger_alert_count = gold["dynamic_alert_count"] if suppress_docked_alerts else gold["alert_count"]
+    if sns_topic_arn and (trigger_alert_count > 0 or notify_always):
         if sns_client is None:
             import boto3
 
             sns_client = boto3.client("sns")
         subject = (
-            f"[orbital-watch] {group}: {gold['alert_count']} ALERT / {gold['watch_count']} WATCH"
+            f"[orbital-watch] {group}: {gold['dynamic_alert_count']} DYN ALERT / "
+            f"{gold['watch_count']} WATCH ({gold['docked_pair_count']} docked)"
         )[:100]
         resp = sns_client.publish(
             TopicArn=sns_topic_arn, Subject=subject, Message=gold["alert_text"],
@@ -101,6 +108,8 @@ def execute_lambda_run(
         "valid_count": ingest_summary["valid_count"],
         "quarantined_count": ingest_summary["quarantined_count"],
         "alert_count": gold["alert_count"],
+        "dynamic_alert_count": gold["dynamic_alert_count"],
+        "docked_pair_count": gold["docked_pair_count"],
         "watch_count": gold["watch_count"],
         "min_miss_distance_km": gold["min_miss_distance_km"],
         "uploaded_s3_keys": uploaded_s3_keys,
