@@ -13,7 +13,7 @@ from src.ingest import fetch_celestrak_gp, promote_bronze_to_silver
 from src.propagate import build_satellites, propagate_ephemeris, screen_conjunctions
 
 
-DOCKED_MAX_DISTANCE_KM = 2.0
+DOCKED_MAX_DISTANCE_KM = 5.0
 DOCKED_MAX_REL_SPEED_KM_S = 0.01
 
 

@@ -100,7 +100,7 @@ SELECT
 FROM conjunctions AS c
 INNER JOIN latest_run AS lr
     ON c.run_id = lr.run_id
-WHERE NOT (c.miss_distance_km < 2.0 AND c.rel_speed_km_s < 0.01)
+WHERE NOT (c.miss_distance_km < 5.0 AND c.rel_speed_km_s < 0.01)
 ORDER BY c.miss_distance_km ASC, c.tca_utc ASC;
 
 

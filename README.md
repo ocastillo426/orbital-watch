@@ -76,7 +76,7 @@ Docked / Co-Moving Pairs Filtered (46):
 ... (43 more docked/co-moving pairs omitted)
 ```
 
-> **Operational Observation:** In the `stations` group, docked vehicles and modules (ISS stack and Tiangong/CSS stack) share nearly identical orbital elements (exhibiting ~0.4–0.5 km SGP4 drift over 24h). The v1.1.1 docked-pair filter classifies pairs with `miss_distance < 2.0 km` and `rel_speed < 0.01 km/s` as docked/co-moving—mirrored in Query 3 of [`sql/analytics.sql`](sql/analytics.sql)—while keeping all high-speed close flybys in the dynamic section. On AWS Lambda, set `SUPPRESS_DOCKED_ALERTS=true` (or pass `"suppress_docked_alerts": true` in the event payload) to suppress SNS emails when only docked pairs are detected.
+> **Operational Observation:** In the `stations` group, docked vehicles and modules (ISS stack and Tiangong/CSS stack) share nearly identical orbital elements (exhibiting ~0.4–0.5 km SGP4 drift over 24h). The v1.1.1 docked-pair filter classifies pairs with `miss_distance < 5.0 km` and `rel_speed < 0.01 km/s` as docked/co-moving—mirrored in Query 3 of [`sql/analytics.sql`](sql/analytics.sql)—while keeping all high-speed close flybys in the dynamic section. On AWS Lambda, set `SUPPRESS_DOCKED_ALERTS=true` (or pass `"suppress_docked_alerts": true` in the event payload) to suppress SNS emails when only docked pairs are detected.
 
 ---
 

@@ -295,13 +295,14 @@ def _docked_event() -> dict:
 def test_is_docked_pair_classification() -> None:
     assert is_docked_pair({"miss_distance_km": 0.0, "rel_speed_km_s": 0.0}) is True
     assert is_docked_pair({"miss_distance_km": 0.05, "rel_speed_km_s": 0.0005}) is True
-    # High-speed flyby at close range must NOT be filtered as docked!
-    assert is_docked_pair({"miss_distance_km": 0.05, "rel_speed_km_s": 7.5}) is False
-    assert is_docked_pair({"miss_distance_km": 4.2, "rel_speed_km_s": 0.0}) is False
-    # Live-drift calibration cases (DOCKED_MAX_DISTANCE_KM=2.0, DOCKED_MAX_REL_SPEED_KM_S=0.01)
     assert is_docked_pair({"miss_distance_km": 0.532, "rel_speed_km_s": 0.001}) is True
+    assert is_docked_pair({"miss_distance_km": 2.121, "rel_speed_km_s": 0.002}) is True
+    # High-speed flyby at close range must NOT be filtered as docked
+    assert is_docked_pair({"miss_distance_km": 0.05, "rel_speed_km_s": 7.5}) is False
     assert is_docked_pair({"miss_distance_km": 0.532, "rel_speed_km_s": 0.02}) is False
-    assert is_docked_pair({"miss_distance_km": 2.5, "rel_speed_km_s": 0.001}) is False
+    # Separation at or above 5.0 km must remain dynamic even at low relative speed
+    assert is_docked_pair({"miss_distance_km": 5.5, "rel_speed_km_s": 0.0}) is False
+    assert is_docked_pair({"miss_distance_km": 5.5, "rel_speed_km_s": 0.001}) is False
 
 
 def test_format_alert_summary_separates_docked_and_dynamic_events() -> None:
