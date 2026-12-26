@@ -12,6 +12,7 @@ from src.report import (
     export_gold_artifacts,
     format_alert_summary,
     generate_kpi_chart,
+    is_docked_pair,
     log_mlflow_run,
 )
 
@@ -276,3 +277,85 @@ def test_log_mlflow_run_persists_local_tracking(tmp_path: Path) -> None:
     assert mlflow_run_id.strip() != ""
     assert tracking_dir.exists()
     assert any(tracking_dir.rglob("*"))
+
+
+def _docked_event() -> dict:
+    return {
+        "primary_norad_id": 25544,
+        "primary_name": "ISS (ZARYA)",
+        "secondary_norad_id": 99001,
+        "secondary_name": "CREW DRAGON DOCKED",
+        "tca_utc": datetime(2026, 12, 22, 18, 0, 0, tzinfo=timezone.utc),
+        "miss_distance_km": 0.0,
+        "rel_speed_km_s": 0.0,
+        "severity": "ALERT",
+    }
+
+
+def test_is_docked_pair_classification() -> None:
+    assert is_docked_pair({"miss_distance_km": 0.0, "rel_speed_km_s": 0.0}) is True
+    assert is_docked_pair({"miss_distance_km": 0.05, "rel_speed_km_s": 0.0005}) is True
+    # High-speed flyby at close range must NOT be filtered as docked!
+    assert is_docked_pair({"miss_distance_km": 0.05, "rel_speed_km_s": 7.5}) is False
+    assert is_docked_pair({"miss_distance_km": 4.2, "rel_speed_km_s": 0.0}) is False
+
+
+def test_format_alert_summary_separates_docked_and_dynamic_events() -> None:
+    mixed_events = [*_sample_events(), _docked_event()]
+    mixed_summary = format_alert_summary(
+        mixed_events,
+        run_id="run-mixed-001",
+        group="stations",
+        horizon_hours=24.0,
+        alert_km=5.0,
+        watch_km=25.0,
+    )
+
+    assert "ISS (ZARYA)" in mixed_summary
+    assert "CSS (TIANHE)" in mixed_summary
+    assert "HUBBLE SPACE TELESCOPE" in mixed_summary
+    assert "Docked / co-moving pairs filtered:" in mixed_summary
+    assert "No dynamic (non-docked) conjunction events within watch threshold." not in mixed_summary
+
+    docked_only_summary = format_alert_summary(
+        [_docked_event()],
+        run_id="run-docked-only-001",
+        group="stations",
+        horizon_hours=24.0,
+        alert_km=5.0,
+        watch_km=25.0,
+    )
+    assert (
+        "No dynamic (non-docked) conjunction events within watch threshold."
+        in docked_only_summary
+    )
+    assert "Docked / co-moving pairs filtered:" in docked_only_summary
+
+
+def test_export_gold_artifacts_tracks_dynamic_and_docked_counts(tmp_path: Path) -> None:
+    run_id = "run-docked-counts-001"
+    events = [*_sample_events(), _docked_event()]
+    ingest_summary = _sample_ingest_summary(run_id, tmp_path)
+    gold_dir = tmp_path / "gold"
+
+    result = export_gold_artifacts(
+        events,
+        ingest_summary,
+        run_id=run_id,
+        group="stations",
+        gold_dir=gold_dir,
+        horizon_hours=24.0,
+        step_minutes=5.0,
+        alert_km=5.0,
+        watch_km=25.0,
+    )
+
+    assert result["dynamic_alert_count"] == 1
+    assert result["docked_pair_count"] == 1
+    assert result["alert_count"] == 2
+    assert result["watch_count"] == 1
+
+    alerts_json_path = Path(result["alerts_json_path"])
+    payload = json.loads(alerts_json_path.read_text(encoding="utf-8"))
+    assert payload["counts"]["dynamic_alert_count"] == 1
+    assert payload["counts"]["docked_pair_count"] == 1

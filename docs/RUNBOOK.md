@@ -74,9 +74,10 @@ This runbook provides **Symptom → Root Cause → Verification Command → Reso
   "
   ```
 - **Resolution:**
-  1. Use query **(3) Non-Docked / Dynamic Close Approaches Only** in [analytics.sql](../sql/analytics.sql) for operational triage.
-  2. When reviewing SNS alerts, ignore pairs with `Relative speed: 0.000 km/s` that represent known docked stack configurations.
-  3. For long-term noise reduction, implement a configurable co-moving / minimum relative-speed filter (or mated-stack exclusion list) in screening rather than raising `alert_km` blindly.
+  1. **Use the v1.1 docked-pair report filter (`src.report.is_docked_pair`):** In v1.1, `format_alert_summary` separates dynamic close approaches from docked / co-moving pairs (`miss_distance_km <= 0.1` and `rel_speed_km_s <= 0.001`), printing `"No dynamic (non-docked) conjunction events within watch threshold."` when only docked pairs exist and reporting filtered pairs under `"Docked / co-moving pairs filtered:"`. High-speed close flybys (e.g., `rel_speed_km_s > 0.001`) are **never** suppressed.
+  2. **Suppress docked-only SNS alerts in Lambda (`SUPPRESS_DOCKED_ALERTS`):** Set the `SUPPRESS_DOCKED_ALERTS=true` environment variable (or pass `"suppress_docked_alerts": true` in the Lambda event payload; default `False`) to suppress SNS publishing when `dynamic_alert_count == 0` and `notify_always` is `False`. SNS subjects report `"[orbital-watch] {group}: {dynamic_alert_count} DYN ALERT / {watch_count} WATCH ({docked_pair_count} docked)"`.
+  3. **Review the daily EventBridge schedule:** The production daily schedule is `orbital-watch-daily` (`cron(0 14 * * ? *)`, timezone `America/Denver`). Confirm whether it is running with `SUPPRESS_DOCKED_ALERTS=true` if docked-only notifications are causing alert fatigue.
+  4. Use query **(3) Non-Docked / Dynamic Close Approaches Only** in [analytics.sql](../sql/analytics.sql) for ad-hoc operational triage in SQLite rather than raising `alert_km` blindly.
 
 ---
 
@@ -127,8 +128,8 @@ This runbook provides **Symptom → Root Cause → Verification Command → Reso
     --topic-arn "arn:aws:sns:<AWS_REGION>:<ACCOUNT_ID>:<SNS_TOPIC_NAME>" \
     --region <AWS_REGION>
 
-  # Check EventBridge Scheduler state
-  aws scheduler get-schedule --name orbital-watch-12h --region <AWS_REGION>
+  # Check EventBridge Scheduler state (daily schedule: cron(0 14 * * ? *), America/Denver)
+  aws scheduler get-schedule --name orbital-watch-daily --region <AWS_REGION>
   ```
 - **Resolution:**
   1. **Rebuild Lambda ZIP for the matching architecture** (default is `arm64` / `aarch64`):
