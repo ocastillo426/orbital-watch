@@ -57,26 +57,26 @@ Pairs whose minimum miss distance falls within the `WATCH` ($\le 100\text{ km}$)
 
 ### Sample SNS Email Alert (Sanitized Live Run)
 ```text
-Subject: [orbital-watch] stations: 46 ALERT / 0 WATCH
+Subject: [orbital-watch] stations: 0 DYN ALERT / 0 WATCH (46 docked)
 
-Orbital Watch Alert Summary
-Run ID: 20261224T051620Z_21e472ee67174771adc4f454e6547f84
-Group: stations
-Horizon: 24.0 hours
-Thresholds: ALERT <= 25.0 km; WATCH <= 100.0 km
-ALERT count: 46
+=== ORBITAL-WATCH CONJUNCTION REPORT ===
+Run ID:      20261224T051620Z_21e472ee67174771adc4f454e6547f84
+Group:       stations
+Horizon:     24.0 hours
+Thresholds:  ALERT <= 25.0 km | WATCH <= 100.0 km
+ALERT count: 46 (Dynamic: 0 | Docked: 46)
 WATCH count: 0
 
-Top conjunction events (closest first):
-1. ISS (ZARYA) (NORAD 25544) / POISK (NORAD 36086)
-   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
-2. ISS (ZARYA) (NORAD 25544) / ISS (NAUKA) (NORAD 49044)
-   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
-3. ISS (ZARYA) (NORAD 25544) / PROGRESS-MS 34 (NORAD 68837)
-   TCA UTC: 2026-12-24T05:16:20.687458+00:00 | Miss distance: 0.000 km | Relative speed: 0.000 km/s | Severity: ALERT
+No dynamic (non-docked) conjunction events within watch threshold.
+
+Docked / Co-Moving Pairs Filtered (46):
+- ISS (ZARYA) (NORAD 25544) / POISK (NORAD 36086) | miss: 0.000 km | rel: 0.000 km/s
+- ISS (ZARYA) (NORAD 25544) / ISS (NAUKA) (NORAD 49044) | miss: 0.000 km | rel: 0.000 km/s
+- ISS (ZARYA) (NORAD 25544) / PROGRESS-MS 34 (NORAD 68837) | miss: 0.000 km | rel: 0.000 km/s
+... (43 more docked/co-moving pairs omitted)
 ```
 
-> **Operational Observation:** In the `stations` group, docked vehicles and modules (ISS stack and Tiangong/CSS stack) share identical published orbital elements (`0.000 km` separation, `0.000 km/s` relative speed). Query 3 in [`sql/analytics.sql`](sql/analytics.sql) isolates dynamic non-docked encounters (`rel_speed_km_s > 0.001`) from mated stacks.
+> **Operational Observation:** In the `stations` group, docked vehicles and modules (ISS stack and Tiangong/CSS stack) share nearly identical orbital elements (exhibiting ~0.4–0.5 km SGP4 drift over 24h). The v1.1.1 docked-pair filter classifies pairs with `miss_distance < 2.0 km` and `rel_speed < 0.01 km/s` as docked/co-moving—mirrored in Query 3 of [`sql/analytics.sql`](sql/analytics.sql)—while keeping all high-speed close flybys in the dynamic section. On AWS Lambda, set `SUPPRESS_DOCKED_ALERTS=true` (or pass `"suppress_docked_alerts": true` in the event payload) to suppress SNS emails when only docked pairs are detected.
 
 ---
 
@@ -94,7 +94,7 @@ python -m src.report --group stations
 # Run analytical SQL queries over the Gold SQLite database
 sqlite3 -header -column data/gold/orbital_watch.db < sql/analytics.sql
 
-# Run full offline V&V test suite (20 tests, zero network/AWS calls)
+# Run full offline V&V test suite (24 offline tests, zero network/AWS calls)
 python -m pytest -v
 ```
 

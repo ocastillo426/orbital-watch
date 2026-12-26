@@ -78,8 +78,9 @@ LIMIT 10;
 
 -- -----------------------------------------------------------------------------
 -- 3. Non-Docked / Dynamic Close Approaches Only (Latest Run)
---    Filters out mated/docked station modules (rel_speed_km_s <= 0.001 km/s)
---    so operators can focus on true relative-motion flyby risks.
+--    Filters out mated/docked station modules (miss_distance_km < 2.0 km AND
+--    rel_speed_km_s < 0.01 km/s) so operators can focus on true relative-motion
+--    flyby risks while absorbing ~0.4-0.5 km SGP4 drift over 24h.
 -- -----------------------------------------------------------------------------
 WITH latest_run AS (
     SELECT run_id
@@ -99,7 +100,7 @@ SELECT
 FROM conjunctions AS c
 INNER JOIN latest_run AS lr
     ON c.run_id = lr.run_id
-WHERE c.rel_speed_km_s > 0.001
+WHERE NOT (c.miss_distance_km < 2.0 AND c.rel_speed_km_s < 0.01)
 ORDER BY c.miss_distance_km ASC, c.tca_utc ASC;
 
 
