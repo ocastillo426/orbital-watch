@@ -33,6 +33,7 @@ This test plan defines the verification and validation strategy for the `orbital
 | `REQ-RPT-01` | Export `gold/` conjunction artifacts (JSON, text alert summary, CSV, and SQLite `pipeline_runs`/`conjunctions`) with deterministic schema and run-ID idempotency. | `export_gold_artifacts` and `format_alert_summary` write valid JSON, text summary, CSV (header-only when empty), and SQLite rows with `min_miss_distance_km` accuracy and no duplicates on repeated `run_id`. | Unit test | `tests/test_report.py` |
 | `REQ-RPT-02` | Generate headless Matplotlib KPI summary PNG charts for populated and empty screening results. | `generate_kpi_chart` produces a valid PNG (`\x89PNG` magic header, size `> 1000` bytes) for both populated and empty event lists without requiring a display backend. | Unit test | `tests/test_report.py` |
 | `REQ-RPT-03` | Persist pipeline parameters, numeric metrics (skipping `None`), and artifact files to local MLflow tracking storage. | `log_mlflow_run` writes params, non-null metrics, and artifact files under `tracking_dir` and returns a non-empty MLflow run ID offline. | Unit test | `tests/test_report.py` |
+| `REQ-RPT-04` | Separate docked / co-moving pairs from dynamic conjunction events in Gold reports and gate Lambda SNS alerts via `SUPPRESS_DOCKED_ALERTS`. | `is_docked_pair` filters only low-distance, low-relative-speed pairs (not high-speed flybys); `format_alert_summary` separates dynamic vs. docked sections; `export_gold_artifacts` records `dynamic_alert_count` and `docked_pair_count` in its return dict and `alerts_<run_id>.json` (`counts`); `execute_lambda_run` suppresses SNS on docked-only runs when `suppress_docked_alerts=True` / `SUPPRESS_DOCKED_ALERTS=true` (unless `notify_always=True`) and formats subjects with `0 DYN ALERT` and `docked`. | Unit test | `tests/test_report.py`, `tests/test_lambda_handler.py` |
 
 ---
 
@@ -41,9 +42,9 @@ This test plan defines the verification and validation strategy for the `orbital
 A pull request is eligible to merge into `main` only when **all** of the following pass:
 
 ### Pass Criteria
-1. **Test Execution**: `pytest` exits with status `0` — **100% pass rate** across `tests/test_ingest.py`, `tests/test_propagate.py`, and `tests/test_report.py`, with no unexplained skips or `xfail` markers.
+1. **Test Execution**: `pytest` exits with status `0` — **100% pass rate** across `tests/test_ingest.py`, `tests/test_propagate.py`, `tests/test_report.py`, and `tests/test_lambda_handler.py`, with no unexplained skips or `xfail` markers.
 2. **Offline Determinism**: The entire PR test suite runs without network access using `tests/fixtures/valid_omm_sample.json` and `tests/fixtures/malformed_omm_sample.json`.
-3. **Requirements Coverage**: Every requirement ID (`REQ-ING-01`..`REQ-ING-05`, `REQ-PROP-01`..`REQ-PROP-04`, `REQ-RPT-01`..`REQ-RPT-03`) is covered by at least one passing test.
+3. **Requirements Coverage**: Every requirement ID (`REQ-ING-01`..`REQ-ING-05`, `REQ-PROP-01`..`REQ-PROP-04`, `REQ-RPT-01`..`REQ-RPT-04`) is covered by at least one passing test.
 4. **DQ Quarantine Integrity**: All intentionally defective records in `malformed_omm_sample.json` (`90001`–`90004`) are quarantined or safely handled as specified, and duplicate `90005` resolves strictly to the latest epoch.
 5. **CI Evidence**: Green CI run attached to the PR with reproducible test logs; no changes outside task scope or unintended modifications to `tests/fixtures/` golden samples without review.
 

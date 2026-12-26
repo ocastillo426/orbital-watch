@@ -215,3 +215,54 @@ def test_lambda_handler_wraps_result_in_200_response(
     response = lh.lambda_handler({"group": "stations"}, None)
     assert response == {"statusCode": 200, "body": expected}
     assert captured == [{"group": "stations"}]
+
+
+def test_execute_lambda_run_suppresses_sns_for_docked_only_when_enabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_offline_bronze(monkeypatch, tmp_path, _colocated_omm_records())
+
+    fake_sns_suppressed = FakeSNSClient(message_id="msg-suppressed")
+    suppressed_result = lh.execute_lambda_run(
+        {
+            "group": "stations",
+            "sns_topic_arn": TEST_TOPIC_ARN,
+            "horizon_hours": 1.0,
+            "step_seconds": 300,
+            "alert_km": 5.0,
+            "watch_km": 25.0,
+            "suppress_docked_alerts": True,
+            "notify_always": False,
+        },
+        s3_client=FakeS3Client(),
+        sns_client=fake_sns_suppressed,
+        data_dir=tmp_path,
+    )
+    assert suppressed_result["docked_pair_count"] >= 1
+    assert suppressed_result["dynamic_alert_count"] == 0
+    assert suppressed_result["sns_published"] is False
+    assert fake_sns_suppressed.messages == []
+
+    fake_sns_always = FakeSNSClient(message_id="msg-always-docked")
+    always_result = lh.execute_lambda_run(
+        {
+            "group": "stations",
+            "sns_topic_arn": TEST_TOPIC_ARN,
+            "horizon_hours": 1.0,
+            "step_seconds": 300,
+            "alert_km": 5.0,
+            "watch_km": 25.0,
+            "suppress_docked_alerts": True,
+            "notify_always": True,
+        },
+        s3_client=FakeS3Client(),
+        sns_client=fake_sns_always,
+        data_dir=tmp_path,
+    )
+    assert always_result["docked_pair_count"] >= 1
+    assert always_result["dynamic_alert_count"] == 0
+    assert always_result["sns_published"] is True
+    assert len(fake_sns_always.messages) == 1
+    subject = fake_sns_always.messages[0]["Subject"]
+    assert "0 DYN ALERT" in subject
+    assert "docked" in subject
