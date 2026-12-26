@@ -13,10 +13,26 @@ from src.ingest import fetch_celestrak_gp, promote_bronze_to_silver
 from src.propagate import build_satellites, propagate_ephemeris, screen_conjunctions
 
 
+DOCKED_MAX_DISTANCE_KM = 0.1
+DOCKED_MAX_REL_SPEED_KM_S = 0.001
+
+
 EVENT_FIELDS = (
     "primary_norad_id", "primary_name", "secondary_norad_id", "secondary_name",
     "tca_utc", "miss_distance_km", "rel_speed_km_s", "severity",
 )
+
+
+def is_docked_pair(
+    event: dict,
+    max_distance_km: float = DOCKED_MAX_DISTANCE_KM,
+    max_rel_speed_km_s: float = DOCKED_MAX_REL_SPEED_KM_S,
+) -> bool:
+    """Classify close, slowly moving pairs using strict distance and speed limits."""
+    return (
+        float(event["miss_distance_km"]) < max_distance_km
+        and float(event["rel_speed_km_s"]) < max_rel_speed_km_s
+    )
 
 
 def _utc_text(value: datetime | str) -> str:
@@ -43,33 +59,54 @@ def format_alert_summary(
     alert_km: float = 25.0,
     watch_km: float = 100.0,
 ) -> str:
-    """Return a plain-text report of the ten closest sampled conjunctions."""
+    """Report the closest dynamic conjunctions and summarize docked pairs."""
     alert_count, watch_count, _ = _event_counts(events)
+    docked_events = []
+    dynamic_events = []
+    for event in events:
+        (docked_events if is_docked_pair(event) else dynamic_events).append(event)
+    dynamic_alert_count = sum(event["severity"] == "ALERT" for event in dynamic_events)
+    docked_alert_count = alert_count - dynamic_alert_count
+    rule = "-" * 78
     lines = [
-        "Orbital Watch Alert Summary",
+        "=== ORBITAL-WATCH CONJUNCTION REPORT ===",
+        rule,
         f"Run ID: {run_id}",
         f"Group: {group}",
         f"Horizon: {horizon_hours} hours",
-        f"Thresholds: ALERT <= {alert_km} km; WATCH <= {watch_km} km",
-        f"ALERT count: {alert_count}",
+        f"Thresholds: ALERT <= {alert_km} km | WATCH <= {watch_km} km",
+        f"ALERT count: {alert_count} (Dynamic: {dynamic_alert_count} | Docked: {docked_alert_count})",
         f"WATCH count: {watch_count}",
+        f"Docked / co-moving pairs filtered: {len(docked_events)}",
+        rule,
         "",
     ]
     if not events:
         lines.append("No conjunction events within watch threshold.")
-    else:
-        lines.append("Top conjunction events (closest first):")
+    elif dynamic_events:
+        lines.append("Top Dynamic Conjunction Events (closest first):")
         for index, event in enumerate(
-            sorted(events, key=lambda item: item["miss_distance_km"])[:10], start=1
+            sorted(dynamic_events, key=lambda item: float(item["miss_distance_km"]))[:10], start=1
         ):
             lines.extend([
                 f"{index}. {event['primary_name']} (NORAD {event['primary_norad_id']})"
                 f" / {event['secondary_name']} (NORAD {event['secondary_norad_id']})",
                 f"   TCA UTC: {_utc_text(event['tca_utc'])} | "
-                f"Miss distance: {event['miss_distance_km']:.3f} km | "
-                f"Relative speed: {event['rel_speed_km_s']:.3f} km/s | "
+                f"Miss distance: {float(event['miss_distance_km']):.3f} km | "
+                f"Relative speed: {float(event['rel_speed_km_s']):.3f} km/s | "
                 f"Severity: {event['severity']}",
             ])
+    else:
+        lines.append("No dynamic (non-docked) conjunction events within watch threshold.")
+    if docked_events:
+        lines.extend(["", f"Docked / Co-Moving Pairs Filtered ({len(docked_events)} total):"])
+        for event in docked_events[:5]:
+            lines.append(
+                f"- {event['primary_name']} ({event['primary_norad_id']}) <-> "
+                f"{event['secondary_name']} ({event['secondary_norad_id']})"
+            )
+        if len(docked_events) > 5:
+            lines.append(f"... and {len(docked_events) - 5} more docked pairs.")
     return "\n".join(lines) + "\n"
 
 
@@ -95,6 +132,10 @@ def export_gold_artifacts(
     sqlite_path = gold_dir / "orbital_watch.db"
     generated_at = datetime.now(timezone.utc).isoformat()
     alert_count, watch_count, min_distance = _event_counts(events)
+    docked_pair_count = sum(is_docked_pair(event) for event in events)
+    dynamic_alert_count = sum(
+        event["severity"] == "ALERT" and not is_docked_pair(event) for event in events
+    )
     serialized_events = [
         {**event, "tca_utc": _utc_text(event["tca_utc"])} for event in events
     ]
@@ -106,6 +147,8 @@ def export_gold_artifacts(
         "thresholds": {"alert_km": alert_km, "watch_km": watch_km},
         "counts": {
             "alert_count": alert_count,
+            "dynamic_alert_count": dynamic_alert_count,
+            "docked_pair_count": docked_pair_count,
             "watch_count": watch_count,
             "total_events": len(events),
         },
@@ -188,6 +231,8 @@ def export_gold_artifacts(
         "sqlite_path": sqlite_path,
         "alert_text": alert_text,
         "alert_count": alert_count,
+        "dynamic_alert_count": dynamic_alert_count,
+        "docked_pair_count": docked_pair_count,
         "watch_count": watch_count,
         "min_miss_distance_km": min_distance,
     }
