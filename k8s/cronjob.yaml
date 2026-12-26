@@ -1,0 +1,68 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: orbital-watch-screening
+  labels:
+    app: orbital-watch
+    component: conjunction-screening
+spec:
+  # Mirrors the 12-hour AWS EventBridge Scheduler cadence (00:00 and 12:00 UTC).
+  schedule: "0 */12 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            app: orbital-watch
+            component: conjunction-screening
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: orbital-watch
+              image: orbital-watch:local
+              imagePullPolicy: IfNotPresent
+              args:
+                - "--group"
+                - "stations"
+                - "--no-mlflow"
+              env:
+                - name: SATELLITE_GROUP
+                  value: "stations"
+                - name: HORIZON_HOURS
+                  value: "24"
+                - name: STEP_MINUTES
+                  value: "5"
+                - name: ALERT_KM
+                  value: "25"
+                - name: WATCH_KM
+                  value: "100"
+                - name: MPLBACKEND
+                  value: "Agg"
+              resources:
+                requests:
+                  cpu: "250m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              securityContext:
+                # Standard python:3.13-slim runs as root by default; keep false
+                # unless the image is updated with a dedicated non-root USER.
+                runAsNonRoot: false
+                allowPrivilegeEscalation: false
+                # False because the pipeline writes Bronze/Silver/Gold artifacts to /app/data.
+                readOnlyRootFilesystem: false
+              volumeMounts:
+                - name: orbital-watch-data
+                  mountPath: /app/data
+          volumes:
+            # Ephemeral per-pod storage. To persist Gold SQLite/CSV/KPI history across runs,
+            # replace emptyDir with a PersistentVolumeClaim:
+            #   persistentVolumeClaim:
+            #     claimName: orbital-watch-data-pvc
+            - name: orbital-watch-data
+              emptyDir: {}
